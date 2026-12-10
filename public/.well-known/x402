@@ -30,7 +30,7 @@
         "rail": "solana",
         "network": "solana",
         "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW",
-        "facilitator": "https://x402.org/facilitator"
+        "facilitator": "https://facilitator.payai.network"
       }
     ]
   },

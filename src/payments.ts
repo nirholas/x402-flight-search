@@ -42,6 +42,18 @@ export const DEFAULT_SOLANA_PAY_TO = "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3Ww
 
 export const X402_VERSION = 1;
 
+/**
+ * Fee-payer (sponsor) accounts published by the default Solana facilitator,
+ * PayAI, at https://facilitator.payai.network/supported. They sponsor the SOL
+ * network fee, and an x402 client cannot build a Solana payment without one in
+ * `extra.feePayer`. A different SOLANA_FACILITATOR_URL needs its own
+ * SOLANA_FEE_PAYER.
+ */
+const DEFAULT_SOLANA_FEE_PAYER: Record<"solana" | "solana-devnet", string> = {
+  solana: "CjNFTjvBhbJJd2B5ePPMHRLx1ELZpa8dwQgGL727eKww",
+  "solana-devnet": "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4",
+};
+
 /** One paid route. Keys look like `"GET /search"` or `"GET /buy/:sku"`. */
 export interface RouteSpec {
   /** Human price, e.g. `"$0.005"`. Converted to USDC base units (6 decimals). */
@@ -96,13 +108,14 @@ export function buildRails(): RailConfig[] {
 
   const solPayTo = env("SOLANA_PAY_TO_ADDRESS", DEFAULT_SOLANA_PAY_TO);
   if (isSolanaAddress(solPayTo)) {
-    const feePayer = env("SOLANA_FEE_PAYER");
+    const solNetwork = env("SOLANA_NETWORK") === "devnet" ? "solana-devnet" : "solana";
+    const feePayer = env("SOLANA_FEE_PAYER", DEFAULT_SOLANA_FEE_PAYER[solNetwork]);
     out.push({
       id: "solana",
-      network: (env("SOLANA_NETWORK") === "devnet" ? "solana-devnet" : "solana") as Network,
+      network: solNetwork as Network,
       payTo: solPayTo,
       facilitatorUrl: solanaFacilitator,
-      ...(feePayer ? { feePayer } : {}),
+      feePayer,
     });
   } else {
     console.warn(

@@ -10,7 +10,7 @@ cd x402-flight-search
 npm install
 ```
 
-Requires Node 18+.
+Requires Node 22.20+ (or 24.5+).
 
 ## 2. Configure
 
@@ -61,7 +61,7 @@ route with its price:
 ```
   Payment rails (USDC — the client picks):
     evm    base-sepolia   USDC → 0x40252CFDF8B20Ed757D61ff157719F33Ec332402  via https://x402.org/facilitator
-    solana solana         USDC → WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW  via https://x402.org/facilitator
+    solana solana         USDC → WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW  via https://facilitator.payai.network
 
   Data source: fixtures (deterministic) — set AMADEUS_CLIENT_ID + AMADEUS_CLIENT_SECRET for live data
 
@@ -169,7 +169,7 @@ promise to notify you later.
 
 ```
 NETWORK=base                     # EVM rail: base-sepolia -> base mainnet
-SOLANA_NETWORK=mainnet-beta      # Solana rail (already the default)
+# Solana rail is already mainnet by default; only SOLANA_NETWORK=devnet changes it
 FACILITATOR_URL=https://your-mainnet-facilitator.example   # EVM rail
 SOLANA_FACILITATOR_URL=https://facilitator.payai.network    # Solana rail (default)
 PUBLIC_BASE_URL=https://flights.example.com
@@ -179,7 +179,8 @@ AMADEUS_HOST=https://api.amadeus.com
 - Facilitators are rail-specific. `FACILITATOR_URL` must settle Base mainnet
   (e.g. Coinbase CDP's x402 facilitator); `SOLANA_FACILITATOR_URL` must settle
   Solana and defaults to PayAI (`https://facilitator.payai.network`), since
-  x402.org does not settle Solana at all.
+  x402.org does not settle Solana at all. If you change it, set
+  `SOLANA_FEE_PAYER` to that facilitator's sponsor account too.
 - `PAY_TO_ADDRESS` and `SOLANA_PAY_TO_ADDRESS` now receive real USDC.
 - `PUBLIC_BASE_URL` makes the `resource` field in your 402 quotes match your
   public URL — agents and facilitators check it.

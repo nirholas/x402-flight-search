@@ -81,8 +81,8 @@ const paid = await fetch(url, { headers: { "X-PAYMENT": header } });
 const artifact = await paid.json();
 ```
 
-If `extra.feePayer` is present on the Solana accept, that sponsor account pays
-the SOL network fee — the caller needs only USDC.
+The Solana accept carries `extra.feePayer`, the facilitator's sponsor account,
+which pays the SOL network fee. The caller needs only USDC.
 
 ## What you get back
 
