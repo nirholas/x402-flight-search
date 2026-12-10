@@ -3,8 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>x402-flight-search — pay-per-query flight search for agents</title>
-<meta name="description" content="Flight offers, confirmed pricing, and pay-per-poll fare watching over the Amadeus API. USDC micropayments over HTTP 402, on Base or Solana.">
+<title>x402-flight-search: pay-per-query flight search for AI agents over x402</title>
+<meta name="description" content="Self-hosted pay-per-query flight search for AI agents: offers, re-priced fares and fare-drop checks over the Amadeus API, paid per call in USDC on Solana or Base with x402. Live data with Amadeus keys, labelled fixtures without.">
+<link rel="canonical" href="https://nirholas.github.io/x402-flight-search/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="x402-flight-search">
+<meta property="og:title" content="x402-flight-search: pay-per-query flight search for AI agents over x402">
+<meta property="og:description" content="Self-hosted pay-per-query flight search for AI agents: offers, re-priced fares and fare-drop checks over the Amadeus API, paid per call in USDC on Solana or Base with x402. Live data with Amadeus keys, labelled fixtures without.">
+<meta property="og:url" content="https://nirholas.github.io/x402-flight-search/">
+<meta property="og:image" content="https://nirholas.github.io/x402-flight-search/og.svg">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="x402-flight-search: pay-per-query flight search for AI agents over x402">
+<meta name="twitter:description" content="Self-hosted pay-per-query flight search for AI agents: offers, re-priced fares and fare-drop checks over the Amadeus API, paid per call in USDC on Solana or Base with x402. Live data with Amadeus keys, labelled fixtures without.">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "x402-flight-search", "description": "Self-hosted pay-per-query flight search for AI agents: offers, re-priced fares and fare-drop checks over the Amadeus API, paid per call in USDC on Solana or Base with x402. Live data with Amadeus keys, labelled fixtures without.", "codeRepository": "https://github.com/nirholas/x402-flight-search", "url": "https://nirholas.github.io/x402-flight-search/", "programmingLanguage": "TypeScript", "license": "https://www.apache.org/licenses/LICENSE-2.0", "author": {"@type": "Person", "name": "nirholas", "url": "https://github.com/nirholas"}}</script>
 <style>
   :root {
     --accent: #0052ff; --bg: #ffffff; --fg: #10131a; --muted: #5a6072;
@@ -65,7 +77,7 @@
     <h1>x402-<span>flight-search</span></h1>
     <p class="tag">Flight offers, confirmed pricing, and pay-per-poll fare watching over the
       Amadeus API. One paid HTTP call, answer in the response body.
-      Pay in USDC on <b>Base or Solana</b> — your client picks the rail.</p>
+      Pay in USDC on <b>Solana or Base</b>, your client picks the rail.</p>
     <div class="install"><code>git clone https://github.com/nirholas/x402-flight-search &amp;&amp; cd x402-flight-search &amp;&amp; npm install &amp;&amp; npm run dev</code></div>
     <div class="links">
       <a class="primary" href="https://github.com/nirholas/x402-flight-search">GitHub</a>
@@ -81,7 +93,7 @@
   <div class="tablewrap">
   <table>
     <tr><th>Route</th><th>Price</th><th>You get back</th></tr>
-    <tr><td><code>GET /search</code></td><td class="price">$0.005</td><td>Flight offers for a route and date — carriers, segments, cabin, total fare</td></tr>
+    <tr><td><code>GET /search</code></td><td class="price">$0.005</td><td>Flight offers for a route and date: carriers, segments, cabin, total fare</td></tr>
     <tr><td><code>GET /price/:offerId</code></td><td class="price">$0.003</td><td>Confirmed priced offer, re-priced against the carrier</td></tr>
     <tr><td><code>GET /check</code></td><td class="price">$0.002</td><td>Cheapest-fare snapshot + delta vs the price you pass in</td></tr>
     <tr><td><code>GET /health</code></td><td class="price">free</td><td>Service status and which data source is live</td></tr>
@@ -94,7 +106,10 @@
 
   <h2>Two rails, one challenge</h2>
   <p>Every 402 lists both networks. A caller holding USDC on Base pays on Base; a caller
-     holding USDC on Solana pays on Solana. Same route, same price, same artifact.</p>
+     holding USDC on Solana pays on Solana. Same route, same price, same artifact.
+     With the shipped defaults the Solana rail is <b>mainnet</b> (real USDC to the Suite's public
+     address) and the Base rail is Base Sepolia (test USDC). Set <code>SOLANA_NETWORK=devnet</code>
+     for a pure testnet run.</p>
   <div class="rails">
     <div class="rail">
       <span class="pill">EVM</span>
@@ -124,7 +139,7 @@
   </div>
 
   <h2>Quickstart</h2>
-  <pre><code># 1. Run the service (works immediately — no keys needed)
+  <pre><code># 1. Run the service (works immediately, no keys needed)
 cp .env.example .env
 npm run dev                # http://localhost:4022
 
@@ -142,8 +157,8 @@ npm run client             # searches, confirms a price, runs a fare check</code
     <code>AMADEUS_CLIENT_ID</code> and <code>AMADEUS_CLIENT_SECRET</code>
     (<a href="https://developers.amadeus.com">free sandbox keys</a>, no card) and every
     route hits the real API. Without them you get deterministic fixtures instead, so the
-    demo always runs. <b>Every response carries a <code>source</code> field</b> —
-    <code>"amadeus"</code> or <code>"fixture"</code> — so a caller is never guessing which
+    demo always runs. <b>Every response carries a <code>source</code> field</b>,
+    <code>"amadeus"</code> or <code>"fixture"</code>, so a caller is never guessing which
     it got. Never quote a fixture fare as a real price.
   </p>
 

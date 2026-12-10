@@ -1,39 +1,19 @@
 # x402-flight-search
 
+x402-flight-search is a self-hosted Express service that sells flight offers, re-priced fares and fare-drop checks over HTTP, charging AI agents a fraction of a cent in USDC per call on Solana or Base through the x402 protocol, with live Amadeus data when you add keys and labelled fixtures when you do not.
+
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![x402](https://img.shields.io/badge/payments-x402-0052ff.svg)](https://x402.org)
-[![USDC on Base + Solana](https://img.shields.io/badge/USDC-Base%20%2B%20Solana-2775ca.svg)](https://x402.org)
-
-Pay-per-query flight search over the **Amadeus Self-Service API** — offers,
-confirmed pricing, and fare-drop checks, priced per call for AI agents.
-
-**Pay in USDC on Base or Solana — your client picks the rail.**
-
-## Why x402 for this
-
-Flight data is metered, expensive, and normally gated behind a sales call: an
-API key, a contract, a monthly minimum. An agent that wants to check one route
-once shouldn't need any of that. x402 makes the price part of the HTTP
-conversation — the server quotes half a cent in the 402, the client signs a USDC
-transfer and retries, and the 200 body **is** the search result. No account, no
-key, no subscription that outlives the question.
-
-It also fixes fare *watching*. A subscription-shaped watcher bills you for
-silence; here `/check` is a pay-per-poll snapshot that returns the current fare
-and the delta against your last one, so you pay per look and own the loop.
-
-## Quickstart
 
 ```bash
 git clone https://github.com/nirholas/x402-flight-search
 cd x402-flight-search && npm install
-cp .env.example .env            # ships with working payTo addresses — edit to get paid yourself
-npm run dev                     # service at http://localhost:4022
+cp .env.example .env
+npm run dev                     # http://localhost:4022
 ```
 
-No API keys needed to run it — see [Real backend](#real-backend--api-keys) below.
+Requires Node `^22.20.0 || >=24.5.0`. No API key is needed to run it. Without Amadeus credentials every response is generated fixture data labelled `"source": "fixture"`; see [Live data or fixtures](#live-data-or-fixtures).
 
-First 402, no wallet needed:
+See the payment quote (no wallet needed):
 
 ```bash
 curl -s "http://localhost:4022/search?origin=JFK&destination=LAX&date=2026-09-15" \
@@ -45,92 +25,104 @@ curl -s "http://localhost:4022/search?origin=JFK&destination=LAX&date=2026-09-15
 { "network": "solana",       "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW", "maxAmountRequired": "5000" }
 ```
 
-Two rails in one challenge — pay whichever you hold.
-
-Full paid flow (funded Base Sepolia wallet — free USDC at [faucet.circle.com](https://faucet.circle.com)):
+Pay for real (a Base Sepolia wallet with test USDC from [faucet.circle.com](https://faucet.circle.com)):
 
 ```bash
-export PRIVATE_KEY=0x…
-npm run client
+export PRIVATE_KEY=0x...
+npm run client      # search, then price the first offer, then a fare check
 ```
+
+## Which network is live
+
+Every 402 lists both rails and the client picks one. The shipped defaults are not symmetric:
+
+| Rail | Default network | Facilitator | Switch with |
+| --- | --- | --- | --- |
+| Solana | `solana` (**mainnet**; `solana-devnet` only when `SOLANA_NETWORK=devnet`) | `facilitator.payai.network` (`SOLANA_FACILITATOR_URL`) | `SOLANA_NETWORK`, `SOLANA_PAY_TO_ADDRESS`, `SOLANA_FEE_PAYER` |
+| Base | `base-sepolia` (test USDC; `base` when `NETWORK=base`) | `x402.org/facilitator` (`FACILITATOR_URL`) | `NETWORK`, `PAY_TO_ADDRESS` |
+
+`.env.example` pre-fills the x402 Suite's public receive addresses so the demo boots with zero setup. That means a Solana payment to an unmodified checkout is real USDC sent to `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW`. Set both `*_PAY_TO_ADDRESS` variables to receive funds yourself, or `SOLANA_NETWORK=devnet` for a testnet-only run. The x402.org facilitator settles Base Sepolia only, so Base mainnet needs a different `FACILITATOR_URL`.
+
+On Solana the facilitator's sponsor account pays the SOL network fee, advertised as `extra.feePayer` in the 402 (PayAI's published account for the selected network by default; set `SOLANA_FEE_PAYER` if you change the Solana facilitator). Payers need only USDC.
 
 ## API
 
 | Route | Price | What you get back |
 | --- | --- | --- |
-| `GET /search` | $0.005 | Flight offers for a route and date — carriers, segments, cabin, total fare |
-| `GET /price/:offerId` | $0.003 | Confirmed priced offer, re-priced against the carrier |
-| `GET /check` | $0.002 | Cheapest-fare snapshot + delta vs the price you pass in |
-| `GET /health` | free | Service status and which data source is live |
-| `GET /airports` | free | IATA codes the fixture data covers well |
-| `GET /.well-known/x402` | free | Machine-readable price sheet, both rails |
-| `GET /skill.md` | free | Agent-facing instructions |
+| `GET /search?origin=&destination=&date=` | $0.005 | Offers for one route and date: carriers, segments, cabin, seats left, total fare. Optional `adults` (1-9), `max` (1-20). |
+| `GET /price/:offerId` | $0.003 | The offer re-priced against the carrier, with `confirmed` and a `priceGuarantee` note. |
+| `GET /check?origin=&destination=&date=&previousPrice=` | $0.002 | The cheapest current fare and the delta against the `previousPrice` you pass (`dropped`, `rose`, `unchanged`, or `no-cursor`). |
+| `GET /health` | free | Service status, the data `source`, and the active networks. |
+| `GET /airports` | free | A few IATA codes the fixtures cover well. |
+| `GET /.well-known/x402` | free | Machine-readable price sheet. |
+| `GET /skill.md` | free | Agent-facing instructions. |
 
-A full "find and confirm" is **$0.008**. Watching a fare is **$0.002 per look**,
-and nothing accrues between polls.
+A search followed by a confirmation is $0.008. Fare watching has no server-side state: you call `/check` on your own schedule and pay $0.002 per look. Details: [docs/api.md](docs/api.md).
 
-Full details: [docs/api.md](docs/api.md).
+**Payment settles before validation.** The paywall verifies and settles the USDC before the route handler runs. A bad IATA code, a malformed date, an unknown offer id (404) or an Amadeus failure (502) is therefore still charged. Validate `origin`, `destination` and `date` on the client first.
 
-## How x402 works
+## How a paid call flows
 
-1. `GET /search` with no payment → **402** + an `accepts[]` array with **one entry per rail** (price, network, payTo, USDC mint/contract).
-2. The client picks a rail and signs for it — an EIP-3009 USDC transfer authorization on Base, or an SPL USDC transfer on Solana.
-3. Retry with `X-PAYMENT: <base64 signed payload>`.
-4. The server verifies + settles through the facilitator and answers **200** with the flight offers. The settlement receipt — tx hash plus which rail settled it — rides in the `X-PAYMENT-RESPONSE` header.
+1. `GET /search` with no payment returns **402** and an `accepts[]` array with one entry per rail (`x402Version: 1`, scheme `exact`, USDC, price, `payTo`, `maxTimeoutSeconds: 60`).
+2. The client signs for one rail: an EIP-3009 USDC authorization on Base, or an SPL USDC transfer on Solana.
+3. It retries with `X-PAYMENT: <base64 payload>`.
+4. The server verifies and settles through that rail's facilitator, then answers **200** with the result. The receipt (rail, network, transaction, payer) is in the `X-PAYMENT-RESPONSE` header.
 
-```
-GET /search?…                    402  accepts: [ base-sepolia USDC , solana USDC ]
-GET /search?…  X-PAYMENT: …      200  { source, offers: [...] }   +  X-PAYMENT-RESPONSE
-```
+A rail whose pay-to address is missing or malformed is dropped from `accepts` with a warning, and the other keeps working.
 
-### Dual-rail configuration
-
-| Rail | Default network | Mainnet switch | payTo env |
-| --- | --- | --- | --- |
-| EVM (Base) | `base-sepolia` | `NETWORK=base` | `PAY_TO_ADDRESS` |
-| Solana | `solana` | already mainnet; `SOLANA_NETWORK=devnet` for testing | `SOLANA_PAY_TO_ADDRESS` |
-
-Both default to the x402 Suite's public receive addresses so the demo runs with
-zero setup — set your own to receive funds. A rail with a missing or malformed
-address is dropped from `accepts` with a warning; the other keeps working.
-
-## Real backend / API keys
-
-Amadeus is a keyed API, so this service is **env-gated**:
+## Live data or fixtures
 
 | Env | Effect |
 | --- | --- |
-| `AMADEUS_CLIENT_ID` + `AMADEUS_CLIENT_SECRET` | Live Amadeus Self-Service API. Responses carry `source: "amadeus"`. |
-| *(unset — the default)* | Deterministic fixtures. Responses carry `source: "fixture"`. |
-| `AMADEUS_HOST` | `https://test.api.amadeus.com` (free sandbox, default) or `https://api.amadeus.com` |
+| `AMADEUS_CLIENT_ID` and `AMADEUS_CLIENT_SECRET` | Live Amadeus Self-Service API. Responses carry `"source": "amadeus"`. |
+| (unset, the default) | Deterministic generated fixtures. Responses carry `"source": "fixture"`. They are not real fares. |
+| `AMADEUS_HOST` | `https://test.api.amadeus.com` (free sandbox, default) or `https://api.amadeus.com`. |
 
-Free sandbox keys, no card required, at
-[developers.amadeus.com](https://developers.amadeus.com).
+Free sandbox keys are at [developers.amadeus.com](https://developers.amadeus.com). The default host is the Amadeus test environment; switch `AMADEUS_HOST` once you have production credentials.
 
-**Being honest about fixtures:** without keys, the offers are generated — stable
-and realistic-looking, deterministic for a given query, and *not real fares*.
-Every response and `GET /health` carry the `source` field so a caller is never
-guessing. Never quote a fixture price to a user as a real one. The point of the
-fallback is that the demo, the tests, and an agent's integration work all run
-without anyone needing a paid account.
+Live `/price` has one constraint: Amadeus needs the original offer object to re-price, so live `am-...` offer ids are kept in a 500-entry in-memory cache and only work against the process that produced them (and not after a restart). Fixture `fx-...` ids encode their own query and never expire. `/check` runs a search for up to 5 offers and reports the cheapest, so one `/check` is one upstream search.
 
-Live `/price` has one real constraint worth knowing: Amadeus needs the original
-offer object to re-price, so live `am-…` offer ids are scoped to the server
-process that produced them. Fixture `fx-…` ids encode their own query and never
-expire.
+## FAQ
+
+### What is x402-flight-search?
+A TypeScript Express service (Apache-2.0) with three paid routes, `/search`, `/price/:offerId` and `/check`, that wrap the Amadeus Self-Service flight offers and pricing APIs and charge per call over x402. It is a template you run yourself, not a hosted API.
+
+### Can an AI agent pay for a flight search without an account or API key?
+Yes. The caller needs a wallet with USDC on Solana or Base and an x402 client such as `x402-fetch`. It sends the request, receives the 402 quote, signs a payment and retries. No account, subscription or key is issued by this service.
+
+### Does it return real flight prices?
+Only if you configure `AMADEUS_CLIENT_ID` and `AMADEUS_CLIENT_SECRET`. Without them it serves deterministic fixtures labelled `"source": "fixture"`, which are not real fares. Every response and `/health` carry `source`, so a caller can tell.
+
+### Can I book a flight with it?
+No. It searches, re-prices and compares fares. There is no booking, ticketing or payment-to-airline route.
+
+### How much does it cost per call?
+$0.005 for `/search`, $0.003 for `/price/:offerId`, $0.002 for `/check`, in USDC. These are constants in `src/server.ts`.
+
+### Which chains does it use, and is it testnet by default?
+USDC on Solana and on Base. By default Base is Base Sepolia (test USDC) but Solana is mainnet, so a Solana payment to an unmodified demo is real money. Set `SOLANA_NETWORK=devnet` for testnet only. See [Which network is live](#which-network-is-live).
+
+### Am I charged if the request is invalid or the search fails?
+Yes. Payment settles before the handler runs, so a 400, 404 or 502 after a successful payment is not refunded by this service.
+
+### How does fare watching work?
+There are no server-side watches. Call `/check` with the same route and date and the last price you saw in `previousPrice`; it returns the current cheapest fare, the absolute and percentage change, and a verdict. You run the loop and pay per look.
+
+### Are there tests?
+No test suite ships in this repository. `npm run build` runs `tsc`, `npm run schemas` regenerates `src/schemas.ts` from `public/openapi.json`, and `npm run client` exercises the paid flow against a running server.
 
 ## For AI agents
 
-- **[skill.md](skill.md)** — agent-readable instructions for every endpoint, plus budgeting notes.
-- **[/.well-known/x402](public/.well-known/x402)** — machine-readable price sheet with both rails and full input/output schemas, indexable by [x402scan.com](https://x402scan.com), the x402 Bazaar, and [agentic.market](https://agentic.market). List your deployment there so agents can find it.
-- **[examples/mcp-tool.md](examples/mcp-tool.md)** — expose the service as MCP tools for Claude.
-- **[examples/agent-client.ts](examples/agent-client.ts)** — full search → price → fare-check flow with `x402-fetch`.
-- **[docs/agents.md](docs/agents.md)** — discovery, both payment rails, and what each artifact contains.
+- **[skill.md](skill.md)**: agent-readable instructions for every endpoint, plus budgeting notes.
+- **[/.well-known/x402](public/.well-known/x402)**: machine-readable price sheet with both rails and input/output schemas, also served by the running app.
+- **[openapi.json](openapi.json)**: OpenAPI description of the routes.
+- **[examples/mcp-tool.md](examples/mcp-tool.md)**: expose the service as MCP tools for Claude.
+- **[examples/agent-client.ts](examples/agent-client.ts)**: search, price and fare-check flow with `x402-fetch`.
+- **[docs/agents.md](docs/agents.md)**: discovery, both payment rails, and what each artifact contains.
 
 ## Docs
 
-Site: **https://nirholas.github.io/x402-flight-search/** —
-[tutorial](docs/tutorial.md) · [API reference](docs/api.md) · [for agents](docs/agents.md)
+Site: **https://nirholas.github.io/x402-flight-search/**, with a [tutorial](docs/tutorial.md), an [API reference](docs/api.md) and a page [for agents](docs/agents.md).
 
 Part of the [x402 Suite](https://github.com/nirholas/x402-suite).
 
