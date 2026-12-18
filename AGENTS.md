@@ -14,7 +14,8 @@ A self-hosted Express service that sells flight offers, re-priced fares and fare
 ## Repository layout
 
 - `src/server.ts`: routes, prices (`PRICES`), startup banner, error mapping.
-- `src/payments.ts`: dual-rail x402 paywall (`buildRails`, `paywall`). One facilitator per rail.
+- `src/payments.ts`: dual-rail x402 v2 paywall (`buildRails`, `paywall`). One facilitator settles both rails.
+- `src/x402.ts`: shared x402 v2 protocol layer on the official `@x402/*` packages (headers, CAIP-2 networks, facilitator, Bazaar extension); do not edit per repo.
 - `src/service.ts`: search, price and fare-check logic, input validation, the in-memory live offer cache.
 - `src/amadeus.ts`: Amadeus OAuth and HTTP adapter. `src/fixtures.ts`: deterministic fixture offers.
 - `src/schemas.ts`: GENERATED from `public/openapi.json` by `npm run schemas`. Do not hand edit.
@@ -23,9 +24,9 @@ A self-hosted Express service that sells flight offers, re-priced fares and fare
 
 ## Rules specific to this repo
 
-- The paywall settles payment before the route handler runs, so validation errors, 404s and 502s are charged. Keep that stated in the README and `skill.md` if you touch the flow.
-- Solana defaults to mainnet (only `SOLANA_NETWORK=devnet` switches it) while Base defaults to `base-sepolia`. Keep docs consistent with `buildRails()`.
-- The Solana accept must carry `extra.feePayer` (PayAI's published sponsor per network by default), otherwise clients cannot build the payment. Changing `SOLANA_FACILITATOR_URL` requires changing `SOLANA_FEE_PAYER`.
+- The paywall verifies before the route handler runs and settles after it, only on a status below 400, so validation errors, 404s and 502s are not charged. Keep that stated in the README and `skill.md` if you touch the flow.
+- Both rails default to testnets: Base Sepolia, and Solana Devnet (Solana follows `NETWORK` unless `SOLANA_NETWORK` is set). Keep docs consistent with `buildRails()` / `src/x402.ts`.
+- The Solana accept's `extra.feePayer` comes from the facilitator's `/supported` list; there is no `SOLANA_FEE_PAYER` or `SOLANA_FACILITATOR_URL` any more.
 - Fixture responses are labelled `source: "fixture"`. Never present fixture fares as real.
 - Prices live in `PRICES` in `src/server.ts`; keep `public/openapi.json`, `public/.well-known/x402`, `skill.md` and the docs in step with them.
 

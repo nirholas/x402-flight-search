@@ -13,11 +13,13 @@
  */
 import "dotenv/config";
 import express from "express";
+import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildRails, describeRails, paywall, type RoutePrices } from "./payments.js";
 import { ROUTE_SCHEMAS } from "./schemas.js";
 import { amadeusEnabled, UpstreamError } from "./amadeus.js";
+import { liveManifest } from "./x402.js";
 import {
   BadRequestError,
   NotFoundError,
@@ -64,7 +66,11 @@ const routePrices: RoutePrices = {
 const app = express();
 app.use(express.json());
 
-/** Dual-rail paywall — pay in USDC on Base or Solana, the client picks. */
+/**
+ * Dual-rail x402 v2 paywall — pay in USDC on Base or Solana, the client picks.
+ * The payment is verified before the route runs and settled after it, only if
+ * the route answered below 400.
+ */
 app.use(paywall(routePrices, rails));
 
 // ————— Free routes —————
@@ -131,8 +137,14 @@ app.get("/check", async (req, res) => {
 
 // ————— Discovery —————
 
-app.get("/.well-known/x402", (_req, res) => {
-  res.type("application/json").sendFile(join(ROOT, "public", ".well-known", "x402"));
+// The manifest with the live rails (networks, payTo, facilitator), from the
+// static file's routes and prices.
+const manifest = JSON.parse(readFileSync(join(ROOT, "public", ".well-known", "x402"), "utf8")) as Record<
+  string,
+  unknown
+>;
+app.get("/.well-known/x402", async (_req, res) => {
+  res.type("application/json").send(JSON.stringify(await liveManifest(manifest), null, 2));
 });
 app.get("/skill.md", (_req, res) => {
   res.type("text/markdown").sendFile(join(ROOT, "skill.md"));

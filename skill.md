@@ -122,39 +122,45 @@ was given). Carry `delta.currentPrice` into your next poll as `previousPrice`.
 
 **Pay in USDC on Base or Solana — your client picks the rail.**
 
-- Protocol: **x402** (HTTP 402 → signed USDC authorization → retry with `X-PAYMENT`)
+- Protocol: **x402** (HTTP 402 → signed USDC authorization → retry with `PAYMENT-SIGNATURE`)
 - Asset: **USDC** on both rails
-- Facilitators are rail-specific: `https://x402.org/facilitator` settles the EVM
-  rail (override: `FACILITATOR_URL`), `https://facilitator.payai.network` settles
-  the Solana rail (override: `SOLANA_FACILITATOR_URL`)
+- One facilitator settles both rails: `https://x402.org/facilitator` on testnets,
+  `https://facilitator.payai.network` on mainnet (override: `FACILITATOR_URL`)
+- The payment is settled only if the route answers below 400: a rejected or
+  failed request (400 / 404 / 502) is not charged
 
-| Rail | Network | payTo |
+| Rail | Network (CAIP-2) | payTo |
 | --- | --- | --- |
-| EVM | `base-sepolia` (default) or `base` via `NETWORK=base` | `0x40252CFDF8B20Ed757D61ff157719F33Ec332402` |
-| Solana | `solana` (default) or `solana-devnet` via `SOLANA_NETWORK=devnet` | `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW` |
+| EVM | Base Sepolia `eip155:84532` (default) or Base `eip155:8453` via `NETWORK=base` | `0x40252CFDF8B20Ed757D61ff157719F33Ec332402` |
+| Solana | Solana Devnet `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` (default, follows `NETWORK`) or Solana `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` | `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW` |
 
-The first unpaid request returns `402` with an `accepts[]` array holding **one
-entry per rail**. Pick either, sign for that network, and retry with
-`X-PAYMENT: <base64 payload>`:
+The first unpaid request returns `402` with an x402 v2 `PaymentRequired` object
+(in the base64 `PAYMENT-REQUIRED` header and as the body) whose `accepts[]`
+array holds **one entry per rail**. Pick either, sign for that network, and
+retry with `PAYMENT-SIGNATURE: <base64 payload>`:
 
 ```json
 {
-  "x402Version": 1,
-  "error": "X-PAYMENT header required — pay in USDC on Base or Solana, your pick.",
+  "x402Version": 2,
+  "error": "PAYMENT-SIGNATURE header required — pay in USDC on Base or Solana, your pick.",
+  "resource": { "url": "http://localhost:4022/search", "description": "Flight offers for a route and date — carriers, segments, cabin, total fare", "mimeType": "application/json" },
   "accepts": [
-    { "scheme": "exact", "network": "base-sepolia", "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
-      "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402", "maxAmountRequired": "5000",
-      "resource": "http://localhost:4022/search", "mimeType": "application/json" },
-    { "scheme": "exact", "network": "solana", "asset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-      "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW", "maxAmountRequired": "5000",
-      "resource": "http://localhost:4022/search", "mimeType": "application/json" }
-  ]
+    { "scheme": "exact", "network": "eip155:84532", "amount": "5000",
+      "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402", "maxTimeoutSeconds": 60,
+      "extra": { "name": "USDC", "version": "2" } },
+    { "scheme": "exact", "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "amount": "5000",
+      "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+      "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW", "maxTimeoutSeconds": 60,
+      "extra": { "feePayer": "<the facilitator's fee payer>" } }
+  ],
+  "extensions": { "bazaar": { "info": { "input": { … }, "output": { … } }, "schema": { … } } }
 }
 ```
 
-`maxAmountRequired` is atomic USDC (6 decimals): `5000` = $0.005. The settlement
-receipt — including which rail settled it — arrives in the `X-PAYMENT-RESPONSE`
-response header.
+`amount` is atomic USDC (6 decimals): `5000` = $0.005. The settlement
+receipt (`{success, transaction, network, payer}`) arrives in the
+`PAYMENT-RESPONSE` response header.
 
 ## Errors
 
@@ -169,7 +175,7 @@ response header.
 
 - A full "find and confirm" costs $0.008: one `/search` + one `/price/:offerId`.
 - Watching a fare costs $0.002 per look; nothing accrues between polls.
-- Prices are quoted per request in the 402 — read `maxAmountRequired` rather than
+- Prices are quoted per request in the 402 — read `amount` rather than
   hardcoding, so an operator's repricing never surprises you.
 
 Discovery: this file (`skill.md`, also served at `{BASE_URL}/skill.md`) +

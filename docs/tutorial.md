@@ -60,8 +60,8 @@ route with its price:
 
 ```
   Payment rails (USDC — the client picks):
-    evm    base-sepolia   USDC → 0x40252CFDF8B20Ed757D61ff157719F33Ec332402  via https://x402.org/facilitator
-    solana solana         USDC → WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW  via https://facilitator.payai.network
+    evm    eip155:84532                            USDC → 0x40252CFDF8B20Ed757D61ff157719F33Ec332402  via https://x402.org/facilitator
+    solana solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1 USDC → WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW  via https://x402.org/facilitator
 
   Data source: fixtures (deterministic) — set AMADEUS_CLIENT_ID + AMADEUS_CLIENT_SECRET for live data
 
@@ -75,28 +75,30 @@ route with its price:
 
 ```bash
 curl -s "http://localhost:4022/search?origin=JFK&destination=LAX&date=2026-09-15" \
-  | jq '.accepts[] | {network, asset, payTo, maxAmountRequired}'
+  | jq '.accepts[] | {network, asset, payTo, amount}'
 ```
 
 ```json
 {
-  "network": "base-sepolia",
+  "network": "eip155:84532",
   "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
   "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
-  "maxAmountRequired": "5000"
+  "amount": "5000"
 }
 {
-  "network": "solana",
-  "asset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+  "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
   "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW",
-  "maxAmountRequired": "5000"
+  "amount": "5000"
 }
 ```
 
 `HTTP/1.1 402 Payment Required` with an `accepts[]` array holding **one entry per
-rail** — price in atomic USDC (6 decimals, so `5000` = $0.005), the network, the
-`payTo` address, and the USDC contract or mint. The client chooses which rail to
-settle on.
+rail** — price in atomic USDC (6 decimals, so `5000` = $0.005), the network as a
+CAIP-2 id (`eip155:84532` is Base Sepolia, `solana:EtWT…xqa1` is Solana Devnet), the
+`payTo` address, and the USDC contract or mint. The same x402 v2 `PaymentRequired`
+object is in the base64 `PAYMENT-REQUIRED` header. The client chooses which rail to
+pay on.
 
 ## 5. A paid call
 
@@ -113,14 +115,19 @@ npm run client
 
 `examples/agent-client.ts` inspects the 402, searches ($0.005), confirms the
 cheapest offer's price ($0.003), runs one fare check ($0.002), and prints the
-decoded `X-PAYMENT-RESPONSE` settlement receipt. Total: one cent.
+decoded `PAYMENT-RESPONSE` settlement receipt. Total: one cent.
 
 ### Solana
 
-Pick the `solana` entry from `accepts[]` instead, sign an SPL USDC transfer to
-its `payTo`, and send the same base64 `X-PAYMENT` envelope. Any Solana-capable
-x402 client does this. Both rails end at the same 200 and the same artifact —
-only `X-PAYMENT-RESPONSE` differs, naming the rail that settled.
+Register `ExactSvmScheme` from `@x402/svm/exact/client` with a Solana signer
+instead; it picks the Solana entry from `accepts[]`, signs an SPL USDC transfer to
+its `payTo`, and sends the same base64 `PAYMENT-SIGNATURE` envelope. Both rails end
+at the same 200 and the same artifact — only `PAYMENT-RESPONSE` differs, naming the
+network that settled.
+
+Either way the server verifies the payment, runs the route, and settles only if
+the route answered below 400: a bad query, an unknown offer or an Amadeus outage
+is not charged.
 
 ## 6. Reading the artifacts
 
@@ -168,19 +175,17 @@ promise to notify you later.
 ## 7. Going to mainnet
 
 ```
-NETWORK=base                     # EVM rail: base-sepolia -> base mainnet
-# Solana rail is already mainnet by default; only SOLANA_NETWORK=devnet changes it
-FACILITATOR_URL=https://your-mainnet-facilitator.example   # EVM rail
-SOLANA_FACILITATOR_URL=https://facilitator.payai.network    # Solana rail (default)
+NETWORK=base                     # both rails: Base mainnet + Solana mainnet
+# FACILITATOR_URL=https://facilitator.payai.network   # the mainnet default; settles both rails
 PUBLIC_BASE_URL=https://flights.example.com
 AMADEUS_HOST=https://api.amadeus.com
 ```
 
-- Facilitators are rail-specific. `FACILITATOR_URL` must settle Base mainnet
-  (e.g. Coinbase CDP's x402 facilitator); `SOLANA_FACILITATOR_URL` must settle
-  Solana and defaults to PayAI (`https://facilitator.payai.network`), since
-  x402.org does not settle Solana at all. If you change it, set
-  `SOLANA_FEE_PAYER` to that facilitator's sponsor account too.
+- One facilitator settles both rails. Unset, `FACILITATOR_URL` is
+  `https://facilitator.payai.network` on mainnet (x402.org settles only Base
+  Sepolia and Solana Devnet). If you point it elsewhere, the server reads that
+  facilitator's `/supported` list at startup, drops any rail it cannot settle,
+  and takes the Solana fee payer from it.
 - `PAY_TO_ADDRESS` and `SOLANA_PAY_TO_ADDRESS` now receive real USDC.
 - `PUBLIC_BASE_URL` makes the `resource` field in your 402 quotes match your
   public URL — agents and facilitators check it.

@@ -11,7 +11,8 @@ Three artifacts are published for machines:
    instructions an LLM can read directly: endpoints, prices, params, response
    schemas, error codes, and budgeting notes.
 2. **`{BASE_URL}/.well-known/x402`** — the machine-readable price sheet
-   (`x402Version`, `resources[]` with price/networks/asset/input+outputSchema).
+   (`x402Version`, `resources[]` with price/networks/asset/input+output schema,
+   and the live rails and facilitator).
    Each resource carries an `accepts[]` array listing **both rails**, so a
    budgeting agent knows before it spends whether it can pay from its Base
    balance, its Solana balance, or either. Registries like
@@ -21,7 +22,7 @@ Three artifacts are published for machines:
 3. **`openapi.json`** (OpenAPI 3.1, including the 402 response schema) for
    codegen-style clients.
 
-Every `accepts[]` entry in a 402 also carries an `outputSchema` with two halves:
+Every 402 also carries the route's schema in `extensions.bazaar`, with two halves:
 `input` describes how to build the request (method, path and query parameters)
 and `output` is the JSON Schema of the 200 body you get once you have paid. Both
 are generated from `openapi.json`, so a single 402 challenge is enough to call
@@ -30,58 +31,63 @@ else first.
 
 ## Protocol version
 
-This service speaks **x402 v1** — `x402Version: 1` in every challenge. That is
-what the shipped `x402-fetch` clients expect, so it is the version to code
-against today. x402 v2 changes the challenge shape (`extensions.bazaar.schema`,
-CAIP-2 network identifiers) and is a planned future upgrade for agentcash
-compatibility; it is not served yet.
+This service speaks **x402 v2**. The challenge is
+`{ x402Version: 2, error, resource, accepts[], extensions }`, sent base64-encoded
+in the `PAYMENT-REQUIRED` header and as the JSON body; networks are CAIP-2 ids;
+the payment goes in `PAYMENT-SIGNATURE` and the receipt comes back in
+`PAYMENT-RESPONSE`. x402 v1 clients (an `X-PAYMENT` header) get a 402 that asks
+them to resend the payment in `PAYMENT-SIGNATURE`.
 
 ## Paying — two rails, your pick
 
 Every paid route answers an unpaid request with a 402 whose `accepts[]` array
-holds one payment-requirements object per rail:
+holds one payment-requirements object per rail (both testnets by default):
 
-| Rail | Network | Asset | payTo |
+| Rail | Network (CAIP-2) | Asset | payTo |
 | --- | --- | --- | --- |
-| EVM | `base-sepolia` (or `base`) | USDC | `0x40252CFDF8B20Ed757D61ff157719F33Ec332402` |
-| Solana | `solana` (or `solana-devnet`) | USDC | `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW` |
+| EVM | Base Sepolia `eip155:84532` (or Base `eip155:8453`) | USDC | `0x40252CFDF8B20Ed757D61ff157719F33Ec332402` |
+| Solana | Solana Devnet `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` (or Solana `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`) | USDC | `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW` |
 
-Match on `network`, sign for that chain, and retry with `X-PAYMENT`. The price,
-the route, and the returned artifact are identical either way.
+Match on `network`, sign for that chain, and retry with `PAYMENT-SIGNATURE`. The price,
+the route, and the returned artifact are identical either way. The payment is
+verified, the route runs, and the payment is settled only if the route answered
+below 400, so a rejected or failed request is not charged.
 
-### EVM with `x402-fetch`
+### EVM with `@x402/fetch`
 
 ```ts
-import { wrapFetchWithPayment } from "x402-fetch";
+import { ExactEvmScheme } from "@x402/evm/exact/client";
+import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
 import { privateKeyToAccount } from "viem/accounts";
 
-const payFetch = wrapFetchWithPayment(fetch, privateKeyToAccount(process.env.PRIVATE_KEY), 50_000n);
+const client = new x402Client().register("eip155:*", new ExactEvmScheme(privateKeyToAccount(process.env.PRIVATE_KEY)));
+// Refuse anything over $0.05 (50_000 atomic USDC) before it is signed.
+client.onBeforePaymentCreation(async ({ selectedRequirements }) => {
+  if (BigInt(selectedRequirements.amount) > 50_000n) return { abort: true, reason: "over $0.05" };
+});
+const payFetch = wrapFetchWithPayment(fetch, client);
 const res = await payFetch("https://flights.example.com/search?origin=JFK&destination=LAX&date=2026-09-15");
 const { source, offers } = await res.json();   // offers delivered now, not queued
 ```
 
-The wrapper handles 402 → sign EIP-3009 USDC authorization → retry. The third
-argument caps spend in atomic units: `50_000n` refuses anything over $0.05.
+The wrapper handles 402 → sign EIP-3009 USDC authorization → retry with
+`PAYMENT-SIGNATURE`. The hook caps spend on the requirement's `amount`.
 
 ### Solana
 
 ```ts
-const res = await fetch(url);                        // 402
-const { accepts } = await res.json();
-const sol = accepts.find(a => a.network.startsWith("solana"));
+import { ExactSvmScheme } from "@x402/svm/exact/client";
+import { createKeyPairSignerFromBytes } from "@solana/kit";
+import { base58 } from "@scure/base";
 
-// Build an SPL USDC transfer of `sol.maxAmountRequired` (atomic, 6 decimals)
-// to `sol.payTo` for the mint in `sol.asset`, sign it, and wrap it:
-const header = Buffer.from(JSON.stringify({
-  x402Version: 1, scheme: "exact", network: sol.network,
-  payload: { transaction: signedTxBase64 },
-})).toString("base64");
-
-const paid = await fetch(url, { headers: { "X-PAYMENT": header } });
+const signer = await createKeyPairSignerFromBytes(base58.decode(process.env.SOLANA_PRIVATE_KEY));
+const client = new x402Client().register("solana:*", new ExactSvmScheme(signer));
+const paid = await wrapFetchWithPayment(fetch, client)(url);
 const artifact = await paid.json();
 ```
 
-The Solana accept carries `extra.feePayer`, the facilitator's sponsor account,
+The scheme builds an SPL USDC transfer of the Solana entry's `amount` to its
+`payTo`. The Solana accept carries `extra.feePayer`, the facilitator's fee payer,
 which pays the SOL network fee. The caller needs only USDC.
 
 ## What you get back
@@ -93,10 +99,10 @@ which pays the SOL network fee. The caller needs only USDC.
   spelling out how firm it is.
 - **`/check`** — a snapshot *and* a computed delta, so one paid call answers
   "what is it now, and did it move?" without you storing anything.
-- The USDC settlement receipt is in the `X-PAYMENT-RESPONSE` response header —
-  base64 JSON with `rail` (`evm` | `solana`), `network`, `transaction`, and
-  `payer`. Decode with `decodeXPaymentResponse` from `x402-fetch`, or
-  `JSON.parse(atob(header))`.
+- The USDC settlement receipt is in the `PAYMENT-RESPONSE` response header —
+  base64 JSON, the facilitator's `SettleResponse`: `success`, `transaction`,
+  `network` (CAIP-2), and `payer`. Decode with `decodePaymentResponseHeader`
+  from `@x402/fetch`, or `JSON.parse(atob(header))`.
 
 Nothing here is a job you come back for. Every paid response contains the thing
 you bought.
@@ -114,7 +120,7 @@ real fares. If you surface prices to a user, surface the source with them.
 - Find-and-confirm: `$0.005` + `$0.003` = **$0.008** per candidate itinerary.
 - Fare watching: **$0.002** per look, nothing between looks. Bound your poll
   loop in the agent — the per-call cap won't stop a tight loop.
-- Read `maxAmountRequired` from the 402 rather than hardcoding prices, so an
+- Read `amount` from the 402 rather than hardcoding prices, so an
   operator's repricing never surprises you.
 
 ## MCP integration

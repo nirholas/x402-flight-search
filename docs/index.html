@@ -107,22 +107,22 @@
   <h2>Two rails, one challenge</h2>
   <p>Every 402 lists both networks. A caller holding USDC on Base pays on Base; a caller
      holding USDC on Solana pays on Solana. Same route, same price, same artifact.
-     With the shipped defaults the Solana rail is <b>mainnet</b> (real USDC to the Suite's public
-     address) and the Base rail is Base Sepolia (test USDC). Set <code>SOLANA_NETWORK=devnet</code>
-     for a pure testnet run.</p>
+     With the shipped defaults both rails are testnets (Base Sepolia and Solana Devnet, test USDC);
+     <code>NETWORK=base</code> moves both to mainnet. One facilitator settles both rails, and a
+     payment settles only if the route answers below 400.</p>
   <div class="rails">
     <div class="rail">
       <span class="pill">EVM</span>
       <h3>USDC on Base</h3>
       <p style="margin:.4rem 0 .3rem;color:var(--muted);font-size:.9rem">
-        <code>base-sepolia</code> by default, <code>base</code> for mainnet. EIP-3009 transfer authorization.</p>
+        Base Sepolia <code>eip155:84532</code> by default, Base <code>eip155:8453</code> for mainnet. EIP-3009 transfer authorization.</p>
       <code>0x40252CFDF8B20Ed757D61ff157719F33Ec332402</code>
     </div>
     <div class="rail">
       <span class="pill">SVM</span>
       <h3>USDC on Solana</h3>
       <p style="margin:.4rem 0 .3rem;color:var(--muted);font-size:.9rem">
-        <code>solana</code> mainnet by default, <code>solana-devnet</code> for testing. SPL transfer.</p>
+        Solana Devnet <code>solana:EtWT…xqa1</code> by default, Solana mainnet with <code>NETWORK=base</code>. SPL transfer.</p>
       <code>WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW</code>
     </div>
   </div>
@@ -133,7 +133,7 @@
     <div class="arrow">&rarr;</div>
     <div class="step"><b>sign</b><small>client picks a rail<br>and signs</small></div>
     <div class="arrow">&rarr;</div>
-    <div class="step"><b>retry</b><small>same request +<br><code>X-PAYMENT</code></small></div>
+    <div class="step"><b>retry</b><small>same request +<br><code>PAYMENT-SIGNATURE</code></small></div>
     <div class="arrow">&rarr;</div>
     <div class="step"><b>200</b><small>offers in body,<br>receipt in header</small></div>
   </div>
@@ -145,7 +145,7 @@ npm run dev                # http://localhost:4022
 
 # 2. See the dual-rail 402 quote (no wallet needed)
 curl -s "http://localhost:4022/search?origin=JFK&amp;destination=LAX&amp;date=2026-09-15" \
-  | jq '.accepts[] | {network, payTo, maxAmountRequired}'
+  | jq '.accepts[] | {network, payTo, amount}'
 
 # 3. Pay for real on Base Sepolia (free test USDC: faucet.circle.com)
 export PRIVATE_KEY=0x…

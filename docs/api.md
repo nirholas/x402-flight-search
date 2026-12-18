@@ -4,44 +4,47 @@ Base URL: your deployment (default `http://localhost:4022`).
 Machine-readable versions: [`openapi.json`](https://github.com/nirholas/x402-flight-search/blob/main/openapi.json) ·
 [`/.well-known/x402`](https://github.com/nirholas/x402-flight-search/blob/main/public/.well-known/x402)
 
-Paid routes speak x402: an unpaid request returns **402** with an `accepts[]`
-array holding **one entry per payment rail**; retry with a signed `X-PAYMENT`
+Paid routes speak x402 v2: an unpaid request returns **402** with an `accepts[]`
+array holding **one entry per payment rail**; retry with a signed `PAYMENT-SIGNATURE`
 header to get **200**.
 
 **Pay in USDC on Base or Solana — your client picks the rail.**
 
-| Rail | Network | Asset | payTo |
+| Rail | Network (CAIP-2) | Asset | payTo |
 | --- | --- | --- | --- |
-| EVM | `base-sepolia` (default) / `base` | USDC `0x036CbD…F7e` (sepolia) | `0x40252CFDF8B20Ed757D61ff157719F33Ec332402` |
-| Solana | `solana` (default) / `solana-devnet` | USDC `EPjFWdd5…Dt1v` | `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW` |
+| EVM | Base Sepolia `eip155:84532` (default) / Base `eip155:8453` | USDC `0x036CbD…F7e` (Sepolia) | `0x40252CFDF8B20Ed757D61ff157719F33Ec332402` |
+| Solana | Solana Devnet `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` (default) / Solana `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` | USDC `4zMMC9sr…ncDU` (Devnet) | `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW` |
 
-Every 402 body looks like this (amounts are atomic USDC, 6 decimals):
+Every 402 carries the x402 v2 `PaymentRequired` object in the `PAYMENT-REQUIRED`
+header (base64) and as the body (amounts are atomic USDC, 6 decimals):
 
 ```json
 {
-  "x402Version": 1,
-  "error": "X-PAYMENT header required — pay in USDC on Base or Solana, your pick.",
+  "x402Version": 2,
+  "error": "PAYMENT-SIGNATURE header required — pay in USDC on Base or Solana, your pick.",
+  "resource": {
+    "url": "http://localhost:4022/search",
+    "description": "Flight offers for a route and date — carriers, segments, cabin, total fare",
+    "mimeType": "application/json"
+  },
   "accepts": [
-    { "scheme": "exact", "network": "base-sepolia", "maxAmountRequired": "5000",
-      "resource": "http://localhost:4022/search",
-      "description": "Flight offers for a route and date — carriers, segments, cabin, total fare",
-      "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
+    { "scheme": "exact", "network": "eip155:84532", "amount": "5000",
       "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
-      "mimeType": "application/json", "maxTimeoutSeconds": 60,
-      "extra": { "name": "USDC", "version": "2" } },
-    { "scheme": "exact", "network": "solana", "maxAmountRequired": "5000",
-      "resource": "http://localhost:4022/search",
-      "description": "Flight offers for a route and date — carriers, segments, cabin, total fare",
+      "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
+      "maxTimeoutSeconds": 60, "extra": { "name": "USDC", "version": "2" } },
+    { "scheme": "exact", "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "amount": "5000",
+      "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
       "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW",
-      "asset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-      "mimeType": "application/json", "maxTimeoutSeconds": 60,
-      "extra": { "name": "USDC", "decimals": 6 } }
-  ]
+      "maxTimeoutSeconds": 60, "extra": { "feePayer": "<the facilitator's fee payer>" } }
+  ],
+  "extensions": { "bazaar": { "info": { "input": { … }, "output": { … } }, "schema": { … } } }
 }
 ```
 
-On success, `X-PAYMENT-RESPONSE` is base64 JSON:
-`{ "success": true, "rail": "evm" | "solana", "network", "transaction", "payer" }`.
+The payment is verified, the route runs, and the payment is settled only if the
+route answered below 400 — a `400`, `404` or `502` from a paid route is not
+charged. On success, `PAYMENT-RESPONSE` is base64 JSON (the facilitator's
+`SettleResponse`): `{ "success": true, "transaction", "network", "payer" }`.
 
 ## Data source
 
@@ -217,7 +220,7 @@ Carry `delta.currentPrice` into your next poll as `previousPrice`.
 ## GET /health — free
 
 ```json
-{ "ok": true, "service": "x402-flight-search", "source": "fixture", "rails": ["base-sepolia", "solana"] }
+{ "ok": true, "service": "x402-flight-search", "source": "fixture", "rails": ["eip155:84532", "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1"] }
 ```
 
 ## GET /airports — free

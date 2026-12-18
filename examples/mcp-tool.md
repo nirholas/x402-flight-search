@@ -1,12 +1,13 @@
 # Exposing x402-flight-search as an MCP tool for Claude
 
 Any MCP server can wrap this service so Claude (or another MCP client) can shop
-flights with a funded wallet. The pattern: one tool per route, `x402-fetch` for
-payment, the artifact returned as the tool result.
+flights with a funded wallet. The pattern: one tool per route, `@x402/fetch` (x402 v2)
+for payment, the artifact returned as the tool result.
 
 The service is dual-rail — every 402 quotes USDC on **Base** and on **Solana**.
-`x402-fetch` settles the EVM rail, which is what this server uses; swap in a
-Solana x402 client if your agent's wallet holds USDC there instead. Nothing else
+This server registers the EVM scheme, so it pays on Base; register `ExactSvmScheme`
+from `@x402/svm/exact/client` for `"solana:*"` if your agent's wallet holds USDC
+on Solana instead. Nothing else
 changes: same routes, same prices, same artifacts.
 
 ## Minimal MCP server (TypeScript)
@@ -15,13 +16,19 @@ changes: same routes, same prices, same artifacts.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { wrapFetchWithPayment } from "x402-fetch";
+import { ExactEvmScheme } from "@x402/evm/exact/client";
+import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
 import { privateKeyToAccount } from "viem/accounts";
 
 const BASE_URL = process.env.FLIGHT_SEARCH_URL ?? "http://localhost:4022";
 const account = privateKeyToAccount(process.env.PRIVATE_KEY as `0x${string}`);
-// Cap each call at $0.05 so a tool loop can never run away.
-const payFetch = wrapFetchWithPayment(fetch, account, 50_000n);
+const client = new x402Client().register("eip155:*", new ExactEvmScheme(account));
+// Cap each call at $0.05 (50_000 atomic USDC) so a tool loop can never run away:
+// the hook runs before every payment is signed.
+client.onBeforePaymentCreation(async ({ selectedRequirements }) => {
+  if (BigInt(selectedRequirements.amount) > 50_000n) return { abort: true, reason: "over the $0.05 per-call cap" };
+});
+const payFetch = wrapFetchWithPayment(fetch, client);
 
 const server = new McpServer({ name: "x402-flight-search", version: "0.1.0" });
 
@@ -106,8 +113,8 @@ carries its own `source` field, so the model can check per call.
 
 ## Spending safety
 
-`wrapFetchWithPayment(fetch, account, 50_000n)` refuses any single call above
-$0.05. A fare-watch loop is the case to watch: `check_fare` is cheap but easy to
+The `onBeforePaymentCreation` hook above refuses any single call above $0.05
+(it reads the requirement's `amount` before anything is signed). A fare-watch loop is the case to watch: `check_fare` is cheap but easy to
 call repeatedly, so bound the loop in your agent, not just per call. For budgets,
 per-merchant caps, and approval thresholds see the x402-agent-wallet pattern in
 the [x402 Suite](https://github.com/nirholas/x402-suite).

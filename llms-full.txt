@@ -17,13 +17,15 @@ See the payment quote (no wallet needed):
 
 ```bash
 curl -s "http://localhost:4022/search?origin=JFK&destination=LAX&date=2026-09-15" \
-  | jq '.accepts[] | {network, payTo, maxAmountRequired}'
+  | jq '.accepts[] | {network, payTo, amount}'
 ```
 
 ```json
-{ "network": "base-sepolia", "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402", "maxAmountRequired": "5000" }
-{ "network": "solana",       "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW", "maxAmountRequired": "5000" }
+{ "network": "eip155:84532", "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402", "amount": "5000" }
+{ "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW", "amount": "5000" }
 ```
+
+The same quote is in the base64 `PAYMENT-REQUIRED` header (x402 v2). Networks are CAIP-2 ids: Base Sepolia and Solana Devnet.
 
 Pay for real (a Base Sepolia wallet with test USDC from [faucet.circle.com](https://faucet.circle.com)):
 
@@ -34,16 +36,18 @@ npm run client      # search, then price the first offer, then a fare check
 
 ## Which network is live
 
-Every 402 lists both rails and the client picks one. The shipped defaults are not symmetric:
+Every 402 lists both rails and the client picks one. Both default to testnets:
 
-| Rail | Default network | Facilitator | Switch with |
-| --- | --- | --- | --- |
-| Solana | `solana` (**mainnet**; `solana-devnet` only when `SOLANA_NETWORK=devnet`) | `facilitator.payai.network` (`SOLANA_FACILITATOR_URL`) | `SOLANA_NETWORK`, `SOLANA_PAY_TO_ADDRESS`, `SOLANA_FEE_PAYER` |
-| Base | `base-sepolia` (test USDC; `base` when `NETWORK=base`) | `x402.org/facilitator` (`FACILITATOR_URL`) | `NETWORK`, `PAY_TO_ADDRESS` |
+| Rail | Default network | Switch with |
+| --- | --- | --- |
+| Base | Base Sepolia `eip155:84532` (test USDC) | `NETWORK=base` for Base mainnet `eip155:8453`; `PAY_TO_ADDRESS` |
+| Solana | Solana Devnet `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` (follows `NETWORK`) | `NETWORK=base` or `SOLANA_NETWORK=mainnet-beta` for Solana mainnet; `SOLANA_PAY_TO_ADDRESS` |
 
-`.env.example` pre-fills the x402 Suite's public receive addresses so the demo boots with zero setup. That means a Solana payment to an unmodified checkout is real USDC sent to `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW`. Set both `*_PAY_TO_ADDRESS` variables to receive funds yourself, or `SOLANA_NETWORK=devnet` for a testnet-only run. The x402.org facilitator settles Base Sepolia only, so Base mainnet needs a different `FACILITATOR_URL`.
+One facilitator settles both rails (`FACILITATOR_URL`): unset, `https://x402.org/facilitator` on testnets (Base Sepolia and Solana Devnet only) and `https://facilitator.payai.network` on mainnet. At startup the server reads the facilitator's `/supported` list and leaves out any rail it cannot settle.
 
-On Solana the facilitator's sponsor account pays the SOL network fee, advertised as `extra.feePayer` in the 402 (PayAI's published account for the selected network by default; set `SOLANA_FEE_PAYER` if you change the Solana facilitator). Payers need only USDC.
+`.env.example` pre-fills the x402 Suite's public receive addresses so the demo boots with zero setup. Set both `*_PAY_TO_ADDRESS` variables to receive funds yourself before moving to mainnet.
+
+On Solana the facilitator's fee payer pays the SOL network fee, advertised as `extra.feePayer` in the 402 and read from the facilitator's `/supported` list. Payers need only USDC.
 
 ## API
 
@@ -59,14 +63,14 @@ On Solana the facilitator's sponsor account pays the SOL network fee, advertised
 
 A search followed by a confirmation is $0.008. Fare watching has no server-side state: you call `/check` on your own schedule and pay $0.002 per look. Details: [docs/api.md](docs/api.md).
 
-**Payment settles before validation.** The paywall verifies and settles the USDC before the route handler runs. A bad IATA code, a malformed date, an unknown offer id (404) or an Amadeus failure (502) is therefore still charged. Validate `origin`, `destination` and `date` on the client first.
+**A failed request is not charged.** The paywall verifies the payment, runs the route handler, and settles the USDC only if the handler answered below 400. A bad IATA code or malformed date (400), an unknown offer id (404) or an Amadeus failure (502) comes back without a `PAYMENT-RESPONSE` and the signed payment is never submitted.
 
 ## How a paid call flows
 
-1. `GET /search` with no payment returns **402** and an `accepts[]` array with one entry per rail (`x402Version: 1`, scheme `exact`, USDC, price, `payTo`, `maxTimeoutSeconds: 60`).
+1. `GET /search` with no payment returns **402** with the x402 v2 `PaymentRequired` object in the `PAYMENT-REQUIRED` header (base64) and as the body: an `accepts[]` array with one entry per rail (scheme `exact`, CAIP-2 `network`, USDC `asset`, `amount` in atomic units, `payTo`, `maxTimeoutSeconds: 60`), a `resource` object, and the route's input/output schema in `extensions.bazaar`.
 2. The client signs for one rail: an EIP-3009 USDC authorization on Base, or an SPL USDC transfer on Solana.
-3. It retries with `X-PAYMENT: <base64 payload>`.
-4. The server verifies and settles through that rail's facilitator, then answers **200** with the result. The receipt (rail, network, transaction, payer) is in the `X-PAYMENT-RESPONSE` header.
+3. It retries with `PAYMENT-SIGNATURE: <base64 payload>`. A v1 `X-PAYMENT` header gets a 402 asking for the upgrade.
+4. The server verifies the payment with the facilitator, runs the route, and settles only if the route answered below 400; then it answers **200** with the result. The receipt (the facilitator's `SettleResponse`: `success`, `transaction`, `network`, `payer`) is in the `PAYMENT-RESPONSE` header.
 
 A rail whose pay-to address is missing or malformed is dropped from `accepts` with a warning, and the other keeps working.
 
@@ -88,7 +92,7 @@ Live `/price` has one constraint: Amadeus needs the original offer object to re-
 A TypeScript Express service (Apache-2.0) with three paid routes, `/search`, `/price/:offerId` and `/check`, that wrap the Amadeus Self-Service flight offers and pricing APIs and charge per call over x402. It is a template you run yourself, not a hosted API.
 
 ### Can an AI agent pay for a flight search without an account or API key?
-Yes. The caller needs a wallet with USDC on Solana or Base and an x402 client such as `x402-fetch`. It sends the request, receives the 402 quote, signs a payment and retries. No account, subscription or key is issued by this service.
+Yes. The caller needs a wallet with USDC on Solana or Base and an x402 v2 client such as `@x402/fetch`. It sends the request, receives the 402 quote, signs a payment and retries. No account, subscription or key is issued by this service.
 
 ### Does it return real flight prices?
 Only if you configure `AMADEUS_CLIENT_ID` and `AMADEUS_CLIENT_SECRET`. Without them it serves deterministic fixtures labelled `"source": "fixture"`, which are not real fares. Every response and `/health` carry `source`, so a caller can tell.
@@ -100,10 +104,10 @@ No. It searches, re-prices and compares fares. There is no booking, ticketing or
 $0.005 for `/search`, $0.003 for `/price/:offerId`, $0.002 for `/check`, in USDC. These are constants in `src/server.ts`.
 
 ### Which chains does it use, and is it testnet by default?
-USDC on Solana and on Base. By default Base is Base Sepolia (test USDC) but Solana is mainnet, so a Solana payment to an unmodified demo is real money. Set `SOLANA_NETWORK=devnet` for testnet only. See [Which network is live](#which-network-is-live).
+USDC on Solana and on Base. Both default to testnets (Base Sepolia and Solana Devnet), so an unmodified demo takes test USDC only. `NETWORK=base` moves both rails to mainnet. See [Which network is live](#which-network-is-live).
 
 ### Am I charged if the request is invalid or the search fails?
-Yes. Payment settles before the handler runs, so a 400, 404 or 502 after a successful payment is not refunded by this service.
+No. The payment is verified first and settled only after the route answers below 400, so a 400, 404 or 502 costs nothing.
 
 ### How does fare watching work?
 There are no server-side watches. Call `/check` with the same route and date and the last price you saw in `previousPrice`; it returns the current cheapest fare, the absolute and percentage change, and a verdict. You run the loop and pay per look.
@@ -117,7 +121,7 @@ No test suite ships in this repository. `npm run build` runs `tsc`, `npm run sch
 - **[/.well-known/x402](public/.well-known/x402)**: machine-readable price sheet with both rails and input/output schemas, also served by the running app.
 - **[openapi.json](openapi.json)**: OpenAPI description of the routes.
 - **[examples/mcp-tool.md](examples/mcp-tool.md)**: expose the service as MCP tools for Claude.
-- **[examples/agent-client.ts](examples/agent-client.ts)**: search, price and fare-check flow with `x402-fetch`.
+- **[examples/agent-client.ts](examples/agent-client.ts)**: search, price and fare-check flow with `@x402/fetch`.
 - **[docs/agents.md](docs/agents.md)**: discovery, both payment rails, and what each artifact contains.
 
 ## Docs
